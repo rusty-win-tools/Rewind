@@ -6,9 +6,7 @@ Rewind keeps a searchable, local version history for Windows folders you choose.
 
 ## Windows downloads
 
-These links use the latest published release. Sign in to GitHub with repository access. If there is no release yet, [build the installer locally](#build-the-windows-installer).
-
-Check **Settings > System > About > System type** if you're unsure which file to use.
+Choose the download that matches **Settings > System > About > System type**. No GitHub account is required.
 
 | Your PC | Installer | Portable |
 | --- | --- | --- |
@@ -19,7 +17,9 @@ Check **Settings > System > About > System type** if you're unsure which file to
 - **Portable:** Extract the ZIP to a folder and run `Rewind.exe`. No setup is required.
 
 Find standalone executables and checksums on the [release page](https://github.com/rusty-win-tools/Rewind/releases).
-To check a download, compare its `Get-FileHash` result in PowerShell with the entry for that filename in `SHA256SUMS.txt`.
+To verify an MSI, ZIP or EXE, open PowerShell in your download folder and run
+`Get-FileHash .\Rewind-windows-x64.msi -Algorithm SHA256`, replacing the filename with yours.
+Compare the hash with the entry for that filename in `SHA256SUMS.txt` from the same release.
 
 ## Save a checkpoint
 
