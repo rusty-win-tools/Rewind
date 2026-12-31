@@ -72,6 +72,23 @@ Removing a workset never removes source files.
 
 From Hub or a shortcut, `Rewind.exe --handoff "C:\Example\Project"` uses the same import flow as a drop. Review the folders before adding them. No snapshot or schedule starts automatically.
 
+## WinUI 3 preview
+
+The optional WinUI 3 interface uses a local Rust engine. It stores its own settings
+and Worksets under `%LOCALAPPDATA%\Rusty\Rewind.WinUI`. The release downloads
+still use the original interface; some features and shortcuts differ.
+
+From the repository root, with the .NET 10 SDK, Windows App Runtime 2, stable Rust
+for MSVC, Visual C++ tools and the Windows SDK:
+
+```powershell
+dotnet build .\winui\RustyRewind.csproj -c Release -r win-x64
+cargo test --locked --release --manifest-path .\winui\engine\Cargo.toml
+```
+
+Open `RustyRewind.exe` in the build output. Keep `rusty-rewind-engine.exe` and
+the other output files beside it. Press **Ctrl+Alt+J** for Worksets and help.
+
 ## Build
 
 Use stable Rust with the MSVC toolchain, Visual Studio C++ build tools and the Windows SDK. From the project directory, run `cargo test --locked` and `.\release.ps1 -Architecture x64` or `.\release.ps1 -Architecture arm64`. Install the matching Rust target and MSVC libraries for cross-builds. Native release artifacts are written to `dist`.
