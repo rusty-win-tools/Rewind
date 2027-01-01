@@ -1,5 +1,10 @@
 <p align="center"><img src="docs/images/banner.svg" width="100%" alt="Rusty Rewind: Browse folder history and recover earlier files"></p>
 <h1 align="center"><img src="docs/images/icon.svg" width="40" height="40" align="middle" alt=""> Rusty Rewind</h1>
+<p align="center">
+  <a href="https://github.com/rusty-win-tools/Rewind/actions/workflows/windows.yml"><img src="https://github.com/rusty-win-tools/Rewind/actions/workflows/windows.yml/badge.svg?branch=main" alt="Windows CI and release"></a>
+  <a href="https://github.com/rusty-win-tools/Rewind/actions/workflows/security.yml"><img src="https://github.com/rusty-win-tools/Rewind/actions/workflows/security.yml/badge.svg?branch=main" alt="Repository security"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
+</p>
 <p align="center"><a href="#windows-downloads">Install</a> &middot; <a href="#save-a-checkpoint">Save a checkpoint</a> &middot; <a href="#shortcuts">Shortcuts</a> &middot; <a href="#privacy-and-limitations">Privacy</a> &middot; <a href="#build">Build</a> &middot; <a href="https://github.com/rusty-win-tools/Rewind/blob/main/docs/images/icon.ico?raw=true">Windows icon</a></p>
 
 Rewind keeps a searchable, local version history for Windows folders you choose. Capture a checkpoint before an edit, compare two dates and recover a missing file without changing the working copy.
@@ -14,12 +19,12 @@ Choose the download that matches **Settings > System > About > System type**. No
 | Windows on Arm (ARM64) | [Install ARM64](https://github.com/rusty-win-tools/Rewind/releases/latest/download/Rewind-windows-arm64.msi) | [ARM64 ZIP](https://github.com/rusty-win-tools/Rewind/releases/latest/download/Rewind-windows-arm64.zip) |
 
 - **Installer:** Close the app before updating. Run the MSI, then open **Rusty Rewind** from Start. It installs for your account only. Uninstall in **Settings > Apps** without removing your data or portable copies.
-- **Portable:** Extract the ZIP to a folder and run `Rewind.exe`. No setup is required.
+- **Portable:** Extract the **entire ZIP** into a new folder and run `Rewind.exe`. Keep `rusty-rewind-engine.exe`, the runtime, resources and subfolders together.
 
-Find standalone executables and checksums on the [release page](https://github.com/rusty-win-tools/Rewind/releases).
-To verify an MSI, ZIP or EXE, open PowerShell in your download folder and run
-`Get-FileHash .\Rewind-windows-x64.msi -Algorithm SHA256`, replacing the filename with yours.
-Compare the hash with the entry for that filename in `SHA256SUMS.txt` from the same release.
+Both formats contain the WinUI 3 app, its local Rust engine, .NET and the Windows App SDK.
+`Rewind.exe` alone is not a portable copy. To check the download in PowerShell, run
+`Get-FileHash .\Rewind-windows-x64.msi -Algorithm SHA256`, replacing the filename with your MSI or ZIP.
+Compare the hash with the entry in [SHA256SUMS.txt](https://github.com/rusty-win-tools/Rewind/releases/latest/download/SHA256SUMS.txt) from the same release.
 
 ## Save a checkpoint
 
@@ -40,7 +45,7 @@ Compare the hash with the entry for that filename in `SHA256SUMS.txt` from the s
 
 ## Privacy and limitations
 
-Everything runs offline. `%LOCALAPPDATA%\Rusty\Rewind` contains preferences, source paths, notes, names and **unencrypted copies** of regular file contents. Protect that directory as carefully as the originals. A local history is not a separate disaster-recovery backup. Don't edit individual objects: several dates may rely on one file.
+Everything runs offline. `%LOCALAPPDATA%\Rusty\Rewind.WinUI` contains preferences, source paths, notes, names and **unencrypted copies** of regular file contents. Protect that directory as carefully as the originals. A local history is not a separate disaster-recovery backup. Don't edit individual objects: several dates may rely on one file.
 
 Rewind reads files individually, not through a volume shadow copy. Close apps that are editing related files. It doesn't preserve ACLs, alternate data streams, links or complete filesystem metadata. Locked/unreadable files, junctions, reparse points, cloud placeholders and unsupported names stop that folder's capture. Use fully local folders, not network paths. Each run rereads and verifies the data; only new content is staged. Limits include 128 tracked folders, 150,000 entries per snapshot, 96 path components, 64 MiB manifests and an 8 MiB catalog. Version searches stop at 50,000 hits or a path memory limit. Text previews cover 16 KiB, binary samples 256 bytes.
 
@@ -72,22 +77,27 @@ Removing a workset never removes source files.
 
 From Hub or a shortcut, `Rewind.exe --handoff "C:\Example\Project"` uses the same import flow as a drop. Review the folders before adding them. No snapshot or schedule starts automatically.
 
-## WinUI 3 preview
+## WinUI 3 and local builds
 
-The optional WinUI 3 interface uses a local Rust engine. It stores its own settings
-and Worksets under `%LOCALAPPDATA%\Rusty\Rewind.WinUI`. The release downloads
-still use the original interface; some features and shortcuts differ.
+The Windows downloads use WinUI 3 and a local Rust engine. Settings and
+Worksets live in `%LOCALAPPDATA%\Rusty\Rewind.WinUI`, separate from the classic app.
 
-From the repository root, with the .NET 10 SDK, Windows App Runtime 2, stable Rust
+For a framework-dependent build, use the .NET 10 SDK, Windows App Runtime 2, stable Rust
 for MSVC, Visual C++ tools and the Windows SDK:
 
 ```powershell
-dotnet build .\winui\RustyRewind.csproj -c Release -r win-x64
+dotnet build .\winui\RustyRewind.csproj -c Release -r win-x64 -p:Platform=x64
 cargo test --locked --release --manifest-path .\winui\engine\Cargo.toml
 ```
 
-Open `RustyRewind.exe` in the build output. Keep `rusty-rewind-engine.exe` and
+Open `Rewind.exe` in the build output. Keep `rusty-rewind-engine.exe` and
 the other output files beside it. Press **Ctrl+Alt+J** for Worksets and help.
+
+For a self-contained build, run `.\release.ps1` from the repository root.
+It checks the Rust engine, publishes the WinUI project and verifies the ZIP
+under `dist`. The root Cargo project also contains the classic interface.
+GitHub Actions builds x64 and ARM64, checks the installers against the ZIPs,
+and publishes both formats and checksums only for the PR merge at the tip of `main`.
 
 ## Build
 
@@ -95,7 +105,7 @@ Use stable Rust with the MSVC toolchain, Visual Studio C++ build tools and the W
 
 ### Build the Windows installer
 
-From the repository root in PowerShell 7.3 or later, with the .NET 8 SDK or newer:
+From the repository root in PowerShell 7.3 or later, with the .NET 10 SDK:
 
 ```powershell
 .\release.ps1 -Architecture x64
@@ -103,5 +113,5 @@ From the repository root in PowerShell 7.3 or later, with the .NET 8 SDK or newe
 ```
 
 Use `arm64` in both commands for Windows on Arm. The installer script restores WiX 5.0.2
-in a temporary folder and checks the packaged executable against the ZIP before writing
+in a temporary folder and checks every installed file against the ZIP before writing
 the MSI to `dist`.
