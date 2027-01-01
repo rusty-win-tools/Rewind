@@ -45,7 +45,7 @@ Compare the hash with the entry in [SHA256SUMS.txt](https://github.com/rusty-win
 
 ## Privacy and limitations
 
-Everything runs offline. `%LOCALAPPDATA%\Rusty\Rewind.WinUI` contains preferences, source paths, notes, names and **unencrypted copies** of regular file contents. Protect that directory as carefully as the originals. A local history is not a separate disaster-recovery backup. Don't edit individual objects: several dates may rely on one file.
+Snapshots and restores run offline. `%LOCALAPPDATA%\Rusty\Rewind.WinUI` contains preferences, source paths, notes, names and **unencrypted copies** of regular file contents. Protect that directory as carefully as the originals. A local history is not a separate disaster-recovery backup. Don't edit individual objects: several dates may rely on one file.
 
 Rewind reads files individually, not through a volume shadow copy. Close apps that are editing related files. It doesn't preserve ACLs, alternate data streams, links or complete filesystem metadata. Locked/unreadable files, junctions, reparse points, cloud placeholders and unsupported names stop that folder's capture. Use fully local folders, not network paths. Each run rereads and verifies the data; only new content is staged. Limits include 128 tracked folders, 150,000 entries per snapshot, 96 path components, 64 MiB manifests and an 8 MiB catalog. Version searches stop at 50,000 hits or a path memory limit. Text previews cover 16 KiB, binary samples 256 bytes.
 
@@ -58,6 +58,13 @@ Rewind reads files individually, not through a volume shadow copy. Close apps th
 - If capture stops, check the reported path, close writing applications, move online-only files to local storage or track a smaller folder. A failed capture does not replace earlier dates.
 - For low space, review retention and unused data. If cleanup is interrupted after the catalog changes, measure again to reclaim the remaining unreferenced data.
 - If validation fails, keep the history directory intact, verify another date and recover from another backup if necessary. Recovery requires a separate writable destination outside all source trees.
+
+## App updates
+
+**App updates > Check for updates** compares this copy with the latest stable release on GitHub.
+Turn on **Check automatically** for daily checks while the app is open and an in-app notice for each new version.
+Checks are optional and off by default. They request only this app's public release address, never upload
+your files or install anything. Check preferences and results are saved locally.
 
 ## Worksets and offline guide
 
