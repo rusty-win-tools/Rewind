@@ -37,28 +37,71 @@ public sealed partial class MainWindow
     private static TextBlock Detail(string text) =>
         new() { Text = text, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
 
-    private static StackPanel Strip(params UIElement[] children)
+    private static TextBlock ArchiveNote(string text)
     {
-        var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        foreach (var item in children) panel.Children.Add(item);
-        return panel;
+        var block = Caption(text);
+        block.TextWrapping = TextWrapping.Wrap;
+        block.TextTrimming = TextTrimming.None;
+        return block;
     }
 
-    private Grid ArchivePage(StackPanel body)
+    private FrameworkElement HistoryPages(string summary, int page, bool more, Func<int, Task> change)
+    {
+        var range = ArchiveNote(summary);
+        if (!more && page == 0) return range;
+        range.VerticalAlignment = VerticalAlignment.Center;
+        var previous = ActionButton("Previous", () => change(page - 1));
+        var next = ActionButton("Next", () => change(page + 1));
+        previous.IsEnabled = page > 0;
+        next.IsEnabled = more;
+        var actions = RustyUi.Toolbar(previous, next);
+        actions.HorizontalAlignment = HorizontalAlignment.Right;
+        return RustyUi.Cells((range, 1.6), (actions, 1));
+    }
+
+    private static Grid TimelineLine(FrameworkElement date, string files, string total, string added,
+        FrameworkElement actions, bool header = false)
+    {
+        var line = RustyUi.Cells((date, 3.2), (RustyUi.Cell(files, true, header), .85),
+            (RustyUi.Cell(total, true, header), 1.32), (RustyUi.Cell(added, true, header), 1.32), (actions, 2.65));
+        line.Padding = new Thickness(8, 6, 8, 6);
+        return line;
+    }
+
+    private static Grid VersionLine(FrameworkElement selection, FrameworkElement path, string change, string size,
+        FrameworkElement action, bool header = false)
+    {
+        selection.Width = selection.MinWidth = 32;
+        action.HorizontalAlignment = HorizontalAlignment.Right;
+        var line = Row(selection, RustyUi.Cells((path, 4.5), (RustyUi.Cell(change, muted: header), 1.4),
+            (RustyUi.Cell(size, true, header), 1.35)), new Grid { MinWidth = 88, Children = { action } });
+        line.Padding = new Thickness(8, 6, 8, 6);
+        return line;
+    }
+
+    private Grid ArchivePage(StackPanel body, FrameworkElement? footer = null)
     {
         var message = Caption("");
         message.VerticalAlignment = VerticalAlignment.Center;
+        message.IsTextTrimmedChanged += (sender, _) => ToolTipService.SetToolTip(sender, sender.IsTextTrimmed ? sender.Text : null);
         var bar = Row(new ProgressRing { Width = 24, Height = 24, IsActive = true }, message,
-            ActionButton("Cancel task", async () => await CallAsync(new { op = "cancel" })));
+            ActionButton("Cancel task (Esc)", async () => await CallAsync(new { op = "cancel" })));
         bar.Visibility = Visibility.Collapsed;
+        bar.Margin = new(0, 0, 10, 10);
         progressBars.Add((bar, message));
         var scroll = new ScrollViewer { Content = body, Padding = new(0, 0, 10, 0) };
-        var grid = new Grid { RowSpacing = 10 };
+        var grid = new Grid();
         grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         grid.RowDefinitions.Add(new RowDefinition());
         Grid.SetRow(scroll, 1);
         grid.Children.Add(bar);
         grid.Children.Add(scroll);
+        if (footer != null)
+        {
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            Grid.SetRow(footer, 2);
+            grid.Children.Add(footer);
+        }
         return grid;
     }
 
@@ -98,7 +141,8 @@ public sealed partial class MainWindow
         HashSet<int> selected = [];
         ulong selectedDate = 0;
         string[] trackedPaths = [], scheduledPaths = [];
-        var interval = new NumberBox { Header = "Minutes", Minimum = 5, Maximum = 10080, Value = 60, Width = 130 };
+        var interval = new NumberBox { Minimum = 5, Maximum = 10080, Value = 60, Width = 126 };
+        AutomationProperties.SetName(interval, "Snapshot interval in minutes");
         var scheduleInfo = Detail("Off. The timer runs only while this window is open.");
         var scheduleResult = Detail("");
         var arm = new Button { Content = "Arm schedule…" };
@@ -117,12 +161,15 @@ public sealed partial class MainWindow
                 await ConfirmAsync("Close Rewind?",
                     "Any running schedule will be disarmed. Unsaved notes and recovery selections will be lost. Saved history won’t change.", "Close");
         };
-        var folders = new StackPanel { Spacing = 10 };
+        var history = new StackPanel { Spacing = 8 };
+        var folders = new StackPanel { Spacing = 12 };
         var timeline = new StackPanel { Spacing = 10 };
         var snapshots = new StackPanel { Spacing = 8 };
         var compare = new StackPanel { Spacing = 10 };
         var versions = new StackPanel { Spacing = 10 };
         var browser = new StackPanel { Spacing = 8, Visibility = Visibility.Collapsed };
+        var compareFooter = new StackPanel();
+        var searchFooter = new StackPanel();
         var storage = new StackPanel { Spacing = 10 };
         var estimates = new StackPanel { Spacing = 8 };
         var rows = new StackPanel { Spacing = 8 };
@@ -133,20 +180,29 @@ public sealed partial class MainWindow
         var findSource = FolderList();
         var date = new ComboBox { Header = "Snapshot", HorizontalAlignment = HorizontalAlignment.Stretch };
         var other = new ComboBox { Header = "Compare to", HorizontalAlignment = HorizontalAlignment.Stretch };
-        var timelineFilter = new TextBox { PlaceholderText = "Filter by note or date", MaxLength = 256 };
-        var versionQuery = new TextBox { PlaceholderText = "Part of a saved path, or blank for all versions", MaxLength = 512 };
+        var timelineFilter = new TextBox { Header = "Filter snapshots", PlaceholderText = "Note or date (Ctrl+F)", MaxLength = 256 };
+        var versionQuery = new TextBox { Header = "Saved path", PlaceholderText = "Leave blank for all versions", MaxLength = 512 };
         var filter = new TextBox { PlaceholderText = "Part of a saved path", MaxLength = 512 };
         AutomationProperties.SetName(timelineFilter, "Filter timeline by date or note");
         AutomationProperties.SetName(versionQuery, "Find saved versions by path");
         AutomationProperties.SetName(filter, "Saved path filter");
         var status = new ComboBox { MinWidth = 120, PlaceholderText = "All" };
         AutomationProperties.SetName(status, "Change type");
-        var context = Detail("");
-        var controls = new StackPanel { Visibility = Visibility.Collapsed, Spacing = 8, Children = { compareSource, date, other } };
-        var compareEmpty = Detail("Take a snapshot in Folders before comparing dates.");
-        var findEmpty = Detail("Take a snapshot in Folders before looking for older versions.");
-        var selectionCount = Caption("Nothing selected");
-        var selectionBar = Strip();
+        var context = ArchiveNote("");
+        var controls = new StackPanel { Visibility = Visibility.Collapsed, Spacing = 10,
+            Children = { compareSource, RustyUi.Pair(date, other, 580) } };
+        var compareEmpty = RustyUi.Empty("\uE8A9", "No snapshots to compare",
+            "Take a snapshot in Folders to browse its contents. Save a second one to compare changes.");
+        var findEmpty = RustyUi.Empty("\uE721", "No saved versions",
+            "Take a snapshot in Folders before looking up a file by its saved path.");
+        var selectionCount = ArchiveNote("Nothing selected");
+        selectionCount.VerticalAlignment = VerticalAlignment.Center;
+        AutomationProperties.SetLiveSetting(selectionCount, Microsoft.UI.Xaml.Automation.Peers.AutomationLiveSetting.Polite);
+        var selectionActions = RustyUi.Toolbar();
+        var selectionBar = RustyUi.Inset(RustyUi.Pair(selectionCount, selectionActions, 705, .64));
+        selectionBar.Margin = new(0, 8, 10, 0);
+        compareFooter.Children.Add(selectionBar);
+        var timelineTools = RustyUi.Pair(source, timelineFilter, 630, 1.45);
         var selectedBoxes = new List<(CheckBox Box, ulong Date)>();
         var selectShown = new Button { Content = "Select shown" };
         string visibleFilter = "", visibleStatus = "";
@@ -161,6 +217,10 @@ public sealed partial class MainWindow
         ulong token = 0;
         int revision = 0;
         var pin = new Button { Content = "Pin date" };
+        var find = ActionButton("Find versions", () => ListHistory(true), true);
+        find.VerticalAlignment = VerticalAlignment.Bottom;
+        var searchTools = RustyUi.Pair(findSource, Row(new FontIcon
+            { Glyph = "\uE721", FontSize = 16, VerticalAlignment = VerticalAlignment.Bottom, Margin = new(0, 0, 0, 8) }, versionQuery, find), 740);
         pin.Click += async (_, _) => await GuardAsync(() => Pin(Chosen()));
 
         async Task Pin(JsonElement snapshot)
@@ -239,11 +299,21 @@ public sealed partial class MainWindow
                 .Where(i => DateName(choices[i]).Contains(query, StringComparison.CurrentCultureIgnoreCase)).ToArray();
             if (choices.Length == 0)
             {
-                snapshots.Children.Add(Detail("Take a snapshot in Folders to start a timeline."));
+                snapshots.Children.Add(RustyUi.Empty("\uE81C", "No dates saved yet", "Choose a tracked folder and take a snapshot to start a timeline."));
                 return;
             }
-            snapshots.Children.Add(Caption($"{matches.Length:N0} of {choices.Length:N0} dates  ·  Newest first"));
-            if (matches.Length == 0) snapshots.Children.Add(Detail("No dates match. Clear the timeline filter to see every snapshot."));
+            if (matches.Length == 0)
+            {
+                snapshots.Children.Add(RustyUi.Empty("\uE721", "No matching dates", "Try another date or note, or press Esc to show the full timeline."));
+                return;
+            }
+            FrameworkElement Pager() => HistoryPages($"{matches.Length:N0} of {choices.Length:N0} dates  ·  Newest first  ·  Page {page + 1}",
+                page, (page + 1) * 32 < matches.Length, p => { Timeline(p); return Task.CompletedTask; });
+            snapshots.Children.Add(Pager());
+            var table = new StackPanel { Spacing = 2 };
+            var header = RustyUi.Inset(TimelineLine(Caption("Snapshot and note"), "Files", "Size", "New data", Caption("Actions"), true));
+            header.Padding = new Thickness(0);
+            table.Children.Add(header);
             foreach (int index in matches.Skip(page * 32).Take(32))
             {
                 var snapshot = choices[index];
@@ -255,21 +325,25 @@ public sealed partial class MainWindow
                     SetComparison();
                     GoTo(2);
                     await ListHistory(false);
-                }, true);
+                });
                 var title = DateName(snapshot);
                 AutomationProperties.SetName(open, $"Compare {title}");
-                snapshots.Children.Add(Card(new StackPanel { Spacing = 7, Children = {
-                    Detail(title),
-                    Caption($"{snapshot.GetProperty("files")} files  ·  {Size(snapshot.GetProperty("bytes"))}  ·  {Size(snapshot.GetProperty("added"))} new"),
-                    Strip(open, ActionButton(snapshot.GetProperty("pinned").GetBoolean() ? "Unpin" : "Pin", () => Pin(snapshot)),
-                        ActionButton("Verify", () => Verify(snapshot)))
-                }}));
+                bool pinned = snapshot.GetProperty("pinned").GetBoolean();
+                var protect = IconButton(pinned ? "\uE77A" : "\uE718", $"{(pinned ? "Unpin" : "Pin")} {title}");
+                protect.Click += async (_, _) => await GuardAsync(() => Pin(snapshot));
+                var verify = IconButton("\uE73E", $"Verify all files from {title}");
+                verify.Click += async (_, _) => await GuardAsync(() => Verify(snapshot));
+                var summary = new StackPanel { Spacing = 2, Children = { Detail(When(snapshot.GetProperty("id"))) } };
+                string note = snapshot.GetProperty("label").ToString();
+                if (note.Length > 0 || pinned)
+                    summary.Children.Add(ArchiveNote(pinned ? (note.Length > 0 ? $"Pinned  ·  {note}" : "Pinned") : note));
+                table.Children.Add(TimelineLine(summary, $"{snapshot.GetProperty("files").GetInt32():N0}",
+                    Size(snapshot.GetProperty("bytes")), Size(snapshot.GetProperty("added")), RustyUi.Toolbar(open, protect, verify)));
             }
-            var pages = Strip();
-            if (page > 0) pages.Children.Add(ActionButton("Previous", () => { Timeline(page - 1); return Task.CompletedTask; }));
-            if ((page + 1) * 32 < matches.Length)
-                pages.Children.Add(ActionButton("Next", () => { Timeline(page + 1); return Task.CompletedTask; }));
-            snapshots.Children.Add(pages);
+            var listing = Card(table);
+            listing.Padding = new Thickness(10, 8, 10, 8);
+            snapshots.Children.Add(listing);
+            if (matches.Length > 32) snapshots.Children.Add(Pager());
         }
 
         timelineFilter.TextChanged += (_, _) => Timeline(0);
@@ -319,34 +393,36 @@ public sealed partial class MainWindow
             finally { loadingSources = false; }
             int prior = Array.FindIndex(choices, item => item.GetProperty("id").GetUInt64() == previousDate);
             if (focus == null && previous == source.SelectedItem as string && prior >= 0) date.SelectedIndex = prior;
-            controls.Visibility = ShowIf(dates.Length > 0);
+            controls.Visibility = searchTools.Visibility = timelineTools.Visibility = ShowIf(dates.Length > 0);
             findSource.IsEnabled = versionQuery.IsEnabled = dates.Length > 0;
             compareEmpty.Visibility = findEmpty.Visibility = ShowIf(dates.Length == 0);
             if (focus != null) timelineFilter.Text = "";
             Timeline(0);
             estimates.Children.Clear();
             ResetResults();
+            history.Children.Clear();
             folders.Children.Clear();
             snapshotActions.Clear();
-            folders.Children.Add(Card(new StackPanel
-            {
-                Spacing = 6, Children = {
-                    Heading($"{dates.Length:N0} local snapshots"),
-                    Detail("Tracking remembers a folder. Each snapshot stores unencrypted copies in the separate Rewind.WinUI profile. Scheduling is optional."),
-                    Caption("Use fully local folders. Links and online-only files stop capture.")
-                }
-            }));
+            history.Children.Add(Heading($"{trackedPaths.Length:N0} tracked folders  ·  {dates.Length:N0} snapshots"));
+            history.Children.Add(Detail("Tracking remembers a path. Taking a snapshot stores unencrypted copies in this PC’s Rewind.WinUI profile."));
+            history.Children.Add(ArchiveNote("Use fully local folders. Links and online-only files stop capture."));
+            var trackedCards = new List<FrameworkElement>();
+            var pastCards = new List<FrameworkElement>();
             foreach (var path in data.GetProperty("roots").EnumerateArray())
             {
                 string folder = path.GetString()!;
-                bool tracked = data.GetProperty("tracked").EnumerateArray().Any(t => t.GetString() == folder);
+                bool tracked = trackedPaths.Contains(folder);
                 var saved = dates.Where(d => d.GetProperty("folder").GetString() == folder).ToArray();
-                var panel = new StackPanel { Spacing = 8, Children = { Detail(folder) } };
-                var buttons = Strip();
+                var panel = new StackPanel { Spacing = 10, Children = {
+                    Row(new FontIcon { Glyph = "\uE8B7", FontSize = 17 }, Detail(folder),
+                        RustyUi.Badge(saved.Length == 1 ? "1 snapshot" : $"{saved.Length:N0} snapshots"))
+                }};
+                var buttons = RustyUi.Toolbar();
                 if (saved.Length > 0)
                 {
-                    panel.Children.Add(Caption($"{saved.Length} snapshots  ·  Latest {DateName(saved[0])}  ·  {Size(saved[0].GetProperty("bytes"))}"));
-                    buttons.Children.Add(ActionButton("Timeline", () =>
+                    panel.Children.Add(RustyUi.Cells((ArchiveNote($"Latest: {DateName(saved[0])}"), 3),
+                        (RustyUi.Cell(Size(saved[0].GetProperty("bytes")), true), 1)));
+                    var openTimeline = ActionButton("Timeline", () =>
                     {
                         RequireNoSelection();
                         source.SelectedItem = folder;
@@ -354,7 +430,9 @@ public sealed partial class MainWindow
                         timelineFilter.Text = "";
                         GoTo(1);
                         return Task.CompletedTask;
-                    }));
+                    });
+                    AutomationProperties.SetName(openTimeline, $"Timeline for {folder}");
+                    buttons.Children.Add(openTimeline);
                 }
                 if (tracked)
                 {
@@ -369,7 +447,7 @@ public sealed partial class MainWindow
                     snapshotActions[folder] = async () =>
                     {
                         RequireNoSelection();
-                        if (!await ConfirmAsync("Save an unencrypted copy?", $"{folder}\n\nAll regular files will be read and saved in this PC’s preview history. Close editors before starting.", "Save snapshot")) return;
+                        if (!await ConfirmAsync("Save an unencrypted copy?", $"{folder}\n\nAll regular files will be read and saved in this PC’s Rewind history. Close editors before starting.", "Save snapshot")) return;
                         string savedNote = note.Text.Trim();
                         var result = await Archive("Saving and verifying", new { op = "capture", folder, note = savedNote });
                         if (note.Text.Trim() == savedNote) drafts.Remove(folder);
@@ -377,8 +455,12 @@ public sealed partial class MainWindow
                         if (hostIndex == 0) GoTo(1);
                         Notify($"Saved and verified {result.GetProperty("files")} files.", InfoBarSeverity.Success);
                     };
-                    panel.Children.Add(Row(new FontIcon { Glyph = "\uE8B7" }, note, ActionButton("Take snapshot", snapshotActions[folder], true)));
-                    buttons.Children.Add(ActionButton("Stop tracking", async () =>
+                    var capture = ActionButton("Take snapshot", snapshotActions[folder], true);
+                    AutomationProperties.SetName(capture, $"Take snapshot of {folder}");
+                    ToolTipService.SetToolTip(capture, "Focus the note and press Ctrl+S to take a snapshot.");
+                    panel.Children.Add(note);
+                    buttons.Children.Insert(0, capture);
+                    var stop = ActionButton("Stop tracking", async () =>
                     {
                         RequireNoSelection();
                         if (timer.IsRunning) throw new InvalidOperationException("Pause the schedule before changing tracked folders.");
@@ -386,13 +468,22 @@ public sealed partial class MainWindow
                         await Archive("Updating folders", new { op = "forget", folder });
                         drafts.Remove(folder);
                         await Reload();
-                    }));
+                    });
+                    AutomationProperties.SetName(stop, $"Stop tracking {folder}");
+                    buttons.Children.Add(stop);
                 }
-                else panel.Children.Add(Caption("Past history only  ·  Not tracked"));
                 panel.Children.Add(buttons);
-                folders.Children.Add(Card(panel));
+                (tracked ? trackedCards : pastCards).Add(Card(panel));
             }
-            if (folders.Children.Count == 1) folders.Children.Add(Heading("Add a local folder to begin."));
+            if (trackedCards.Count == 0)
+                folders.Children.Add(RustyUi.Empty("\uE8B7", "Add or drop local folders",
+                    "Choose Add folders (Ctrl+O), then enter an optional note and take a snapshot. No schedule starts automatically."));
+            else folders.Children.Add(RustyUi.Tiles(trackedCards, 406, 2));
+            if (pastCards.Count > 0)
+            {
+                folders.Children.Add(Heading("Saved history · no longer tracked"));
+                folders.Children.Add(RustyUi.Tiles(pastCards, 360, 2));
+            }
         }
 
         async Task AddFolder()
@@ -514,19 +605,21 @@ public sealed partial class MainWindow
             if (archiveBusy) { Notify("Finish the archive task before reviewing this selection."); return; }
             recovery.Children.Clear();
             if (recovered is string path)
-                recovery.Children.Add(Card(new StackPanel { Spacing = 8, Children = {
-                    Heading("Last verified recovery"),
-                    Detail(path),
+                recovery.Children.Add(Card(Row(new FontIcon { Glyph = "\uE73E" },
+                    new StackPanel { Spacing = 4, Children = { Heading("Last verified recovery"), Detail(path) } },
                     ActionButton("Show folder", async () =>
                     {
                         var checkedFolder = await CallAsync(new { op = "reveal" });
                         if (path != checkedFolder.GetProperty("path").GetString() || !await Launcher.LaunchFolderPathAsync(path))
                             throw new InvalidOperationException("The recovery folder is no longer available.");
-                    })
-                }}));
+                    }))));
             if (selected.Count == 0)
             {
-                recovery.Children.Add(Detail("Select entries in Compare or Find versions. Folders include all saved children, even those hidden by a filter."));
+                recovery.Children.Add(RustyUi.Empty("\uE8FB", "No entries selected",
+                    "Choose files or folders from one snapshot. Folders include all saved children, even those hidden by a filter."));
+                recovery.Children.Add(RustyUi.Toolbar(
+                    ActionButton("Compare dates", () => { GoTo(2); return Task.CompletedTask; }),
+                    ActionButton("Find versions", () => { GoTo(3); return Task.CompletedTask; })));
                 return;
             }
             var indices = selected.ToArray();
@@ -535,9 +628,10 @@ public sealed partial class MainWindow
             if (current != token || !selected.SetEquals(indices)) return;
             page = data.GetProperty("page").GetInt32();
             string label = $"{indices.Length:N0} entries from {When(data.GetProperty("id"))}";
-            recovery.Children.Add(Heading(label));
-            recovery.Children.Add(Detail("Folders include every saved child. A new recovery folder will be created separately from all sources. Contents are verified before and after writing."));
-            recovery.Children.Add(Strip(ActionButton("Recover to…", async () =>
+            var review = new StackPanel { Spacing = 8, Children = {
+                Heading(label), Detail("Folders include every saved child. A new recovery folder will be created separately from all sources. Contents are verified before and after writing.")
+            }};
+            review.Children.Add(RustyUi.Toolbar(ActionButton("Recover to…", async () =>
             {
                 if (await OpenFolderAsync() is not string destination) return;
                 if (!await ConfirmAsync("Create a separate verified copy?", $"{label}\n\nIncluding all saved folder contents, under:\n{destination}\n\nNo originals will be replaced.", "Recover")) return;
@@ -558,13 +652,16 @@ public sealed partial class MainWindow
                     ClearSelection();
                     await ReviewRecovery(0);
                 })));
-            recovery.Children.Add(Caption($"Selected paths  ·  Page {page + 1}"));
+            recovery.Children.Add(Card(review));
+            int count = data.GetProperty("count").GetInt32();
+            FrameworkElement Pager() => HistoryPages($"Selected paths  ·  Page {page + 1:N0} of {(count + 49) / 50:N0}",
+                page, data.GetProperty("more").GetBoolean(), ReviewRecovery);
+            recovery.Children.Add(Pager());
+            var paths = new StackPanel { Spacing = 8 };
             foreach (var entry in data.GetProperty("names").EnumerateArray())
-                recovery.Children.Add(Card(Detail(entry.GetString()!)));
-            var pages = Strip();
-            if (page > 0) pages.Children.Add(ActionButton("Previous", () => ReviewRecovery(page - 1)));
-            if (data.GetProperty("more").GetBoolean()) pages.Children.Add(ActionButton("Next", () => ReviewRecovery(page + 1)));
-            recovery.Children.Add(pages);
+                paths.Children.Add(Detail(entry.GetString()!));
+            recovery.Children.Add(Card(paths));
+            if (count > 50) recovery.Children.Add(Pager());
         }
 
         async Task ShowRows(int page)
@@ -582,27 +679,32 @@ public sealed partial class MainWindow
             selectedBoxes.Clear();
             page = data.GetProperty("page").GetInt32();
             int count = data.GetProperty("count").GetInt32();
-            if (data.GetProperty("truncated").GetBoolean()) rows.Children.Add(Label("Search limit reached. Narrow the path and search again."));
-            rows.Children.Add(Caption(count > 0 ? $"{count:N0} results  ·  Page {page + 1} of {(count + 39) / 40}" : "No matching versions."));
+            if (data.GetProperty("truncated").GetBoolean()) rows.Children.Add(Detail("Search limit reached. Narrow the path and search again."));
+            if (count == 0)
+            {
+                rows.Children.Add(RustyUi.Empty("\uE721", "No matching versions",
+                    "Try another saved path, change the status filter or choose another date."));
+                selectionBar.Visibility = ShowIf(selected.Count > 0);
+                UpdateSelection();
+                return;
+            }
+            FrameworkElement Pager() => HistoryPages($"{count:N0} results  ·  Page {page + 1:N0} of {(count + 39) / 40:N0}",
+                page, data.GetProperty("more").GetBoolean(), ShowRows);
+            rows.Children.Add(Pager());
+            var table = new StackPanel { Spacing = 3 };
+            var header = RustyUi.Inset(VersionLine(new Grid(), Caption("Saved path and date"), "Change", "Size", Caption("Inspect"), true));
+            header.Padding = new Thickness(0);
+            table.Children.Add(header);
             foreach (var item in data.GetProperty("entries").EnumerateArray())
             {
-                var panel = new StackPanel { Spacing = 8 };
                 string name = item.GetProperty("name").GetString()!;
                 string stamp = When(item.GetProperty("id"));
                 bool dir = item.GetProperty("dir").GetBoolean();
                 int index = item.GetProperty("index").GetInt32();
                 ulong snapshotToken = token;
-                var actions = Strip();
-                var preview = new StackPanel { Spacing = 6 };
-                if (!dir)
-                    actions.Children.Add(ActionButton("Preview", async () =>
-                    {
-                        if (preview.Children.Count != 0) { preview.Children.Clear(); return; }
-                        var result = await Archive("Verifying file", new { op = "preview", token = snapshotToken, index });
-                        ShowPreview(preview, result);
-                    }));
-                var mark = new CheckBox { Content = "Select", IsChecked = selected.Contains(index) };
+                var mark = new CheckBox { IsChecked = selected.Contains(index), VerticalAlignment = VerticalAlignment.Center };
                 AutomationProperties.SetName(mark, $"Select {name} from {stamp}");
+                ToolTipService.SetToolTip(mark, "Select for recovery");
                 ulong version = item.GetProperty("id").GetUInt64();
                 selectedBoxes.Add((mark, version));
                 mark.Click += (_, _) =>
@@ -616,18 +718,44 @@ public sealed partial class MainWindow
                     else selected.Remove(index);
                     UpdateSelection();
                 };
-                actions.Children.Add(mark);
-                panel.Children.Add(Row(new FontIcon { Glyph = dir ? "\uE8B7" : "\uE8A5" }, Detail(name), actions));
-                var metadata = Caption($"{item.GetProperty("change")}  ·  {stamp}  ·  {(dir ? "Folder" : Size(item.GetProperty("bytes")))}");
-                if (!dir) ToolTipService.SetToolTip(metadata, $"Modified: {When(item.GetProperty("modified"))}\nSHA-256: {item.GetProperty("hash")}");
-                panel.Children.Add(metadata);
-                panel.Children.Add(preview);
-                rows.Children.Add(Card(panel));
+                var path = new StackPanel { Spacing = 2, Children = { Detail(name), ArchiveNote(stamp) } };
+                string change = item.GetProperty("change").GetString()!;
+                if (dir)
+                {
+                    table.Children.Add(VersionLine(mark, path, change, "Folder", new FontIcon { Glyph = "\uE8B7", FontSize = 17 }));
+                    continue;
+                }
+                var preview = new StackPanel { Spacing = 6 };
+                var previewBox = RustyUi.Inset(preview);
+                previewBox.Visibility = Visibility.Collapsed;
+                var previewLabel = new TextBlock { Text = "Preview" };
+                var inspect = ActionButton("Preview", async () =>
+                {
+                    if (previewBox.Visibility == Visibility.Visible)
+                    {
+                        previewBox.Visibility = Visibility.Collapsed;
+                        preview.Children.Clear();
+                        previewLabel.Text = "Preview";
+                        return;
+                    }
+                    var result = await Archive("Verifying file", new { op = "preview", token = snapshotToken, index });
+                    ShowPreview(preview, result);
+                    previewBox.Visibility = Visibility.Visible;
+                    previewLabel.Text = "Hide";
+                });
+                inspect.Content = previewLabel;
+                AutomationProperties.SetName(inspect, $"Toggle preview of {name} from {stamp}");
+                var line = VersionLine(mark, path, change, Size(item.GetProperty("bytes")), inspect);
+                string metadata = $"Modified: {When(item.GetProperty("modified"))}\nSHA-256: {item.GetProperty("hash")}";
+                ToolTipService.SetToolTip(line, metadata);
+                AutomationProperties.SetHelpText(inspect, metadata);
+                table.Children.Add(line);
+                table.Children.Add(previewBox);
             }
-            var pages = Strip();
-            if (page > 0) pages.Children.Add(ActionButton("Previous", () => ShowRows(page - 1)));
-            if (data.GetProperty("more").GetBoolean()) pages.Children.Add(ActionButton("Next", () => ShowRows(page + 1)));
-            rows.Children.Add(pages);
+            var listing = Card(table);
+            listing.Padding = new Thickness(10, 8, 10, 8);
+            rows.Children.Add(listing);
+            if (count > 40) rows.Children.Add(Pager());
             selectionBar.Visibility = Visibility.Visible;
             UpdateSelection();
         }
@@ -648,6 +776,8 @@ public sealed partial class MainWindow
             {
                 (searchResults ? versions : compare).Children.Remove(browser);
                 (search ? versions : compare).Children.Add(browser);
+                (searchResults ? searchFooter : compareFooter).Children.Remove(selectionBar);
+                (search ? searchFooter : compareFooter).Children.Add(selectionBar);
                 searchResults = search;
             }
             browser.Visibility = Visibility.Visible;
@@ -660,7 +790,7 @@ public sealed partial class MainWindow
             await ShowRows(0);
         }
 
-        controls.Children.Add(Strip(ActionButton("Compare", () => ListHistory(false), true), pin,
+        controls.Children.Add(RustyUi.Toolbar(ActionButton("Compare", () => ListHistory(false), true), pin,
             ActionButton("Verify date", () => Verify(Chosen()))));
         browser.Children.Add(Row(status, filter, ActionButton("Apply filter", () => ShowRows(0))));
         selectShown.Click += async (_, _) => await GuardAsync(async () =>
@@ -675,33 +805,29 @@ public sealed partial class MainWindow
             UpdateSelection();
             await ShowRows(0);
         });
-        selectionBar.Children.Add(selectShown);
-        selectionBar.Children.Add(ActionButton("Clear selection", () => { if (!archiveBusy) ClearSelection(); return Task.CompletedTask; }));
-        selectionBar.Children.Add(ActionButton("Review recovery", () => { GoTo(5); return Task.CompletedTask; }, true));
+        selectionActions.Children.Add(selectShown);
+        selectionActions.Children.Add(ActionButton("Clear selection", () => { if (!archiveBusy) ClearSelection(); return Task.CompletedTask; }));
+        selectionActions.Children.Add(ActionButton("Review recovery", () => { GoTo(5); return Task.CompletedTask; }, true));
         selectionBar.Visibility = Visibility.Collapsed;
-        browser.Children.Add(selectionBar);
-        browser.Children.Add(selectionCount);
         browser.Children.Add(context);
         browser.Children.Add(rows);
-        timeline.Children.Add(source);
-        timeline.Children.Add(timelineFilter);
+        timeline.Children.Add(timelineTools);
         timeline.Children.Add(snapshots);
         compare.Children.Add(controls);
         compare.Children.Add(compareEmpty);
         compare.Children.Add(browser);
-        versions.Children.Add(findSource);
         versions.Children.Add(findEmpty);
-        versions.Children.Add(Row(new FontIcon { Glyph = "\uE721" }, versionQuery,
-            ActionButton("Find versions", () => ListHistory(true), true)));
-        versions.Children.Add(Detail("Look through every date in this folder. Each distinct version is shown at its most recent date."));
+        versions.Children.Add(searchTools);
+        versions.Children.Add(ArchiveNote("Search every date in the selected folder. Each distinct version appears at its most recent date."));
 
         var keep = new NumberBox { Header = "Recent per folder", Value = 10, Minimum = 1, Maximum = 100000, Width = 160 };
         var days = new NumberBox { Header = "Also protect days", Value = 30, Minimum = 0, Maximum = 36500, Width = 160 };
-        storage.Children.Add(Card(new StackPanel { Spacing = 10, Children = {
-            Heading("Retention and cleanup"),
-            Detail("Pinned dates and the latest date of each folder are always protected. Set days to zero for a count-only estimate. Cleanup is manual and affects only this preview’s stored history."),
-            Strip(keep, days),
-            ActionButton("Measure & review", async () =>
+        var policy = new StackPanel { Spacing = 8, Children = {
+            Heading("Retention and cleanup"), Detail("Pinned dates and the latest snapshot of each folder are always protected."),
+            ArchiveNote("Both protections apply. Set days to zero to use only the count. Manual cleanup affects only saved Rewind history.")
+        }};
+        var settings = new StackPanel { Spacing = 10, Children = {
+            RustyUi.Toolbar(keep, days), ActionButton("Measure & review", async () =>
             {
                 if (!double.IsInteger(keep.Value) || !double.IsInteger(days.Value)) throw new InvalidOperationException("Use whole numbers.");
                 int recent = (int)keep.Value, protectedDays = (int)days.Value;
@@ -711,8 +837,12 @@ public sealed partial class MainWindow
                 var expired = data.GetProperty("expired").EnumerateArray().Select(e =>
                     $"{When(e.GetProperty("id"))}  ·  {e.GetProperty("label")}  ·  {e.GetProperty("files")} files\n{e.GetProperty("folder")}").ToArray();
                 string totals = $"{expired.Length:N0} eligible dates  ·  {Size(data.GetProperty("reclaim"))} reclaimable";
-                estimates.Children.Add(Detail($"Preview store: {data.GetProperty("history")}"));
-                estimates.Children.Add(Heading($"{Size(data.GetProperty("disk"))} stored  ·  {Size(data.GetProperty("logical"))} across snapshots"));
+                estimates.Children.Add(RustyUi.Tiles(new FrameworkElement[] {
+                    RustyUi.Metric("Stored on disk", Size(data.GetProperty("disk")), "Content and manifests"),
+                    RustyUi.Metric("Across snapshots", Size(data.GetProperty("logical")), "Before sharing content"),
+                    RustyUi.Metric("Reclaimable", Size(data.GetProperty("reclaim")), $"{expired.Length:N0} eligible dates")
+                }, 190, 3));
+                estimates.Children.Add(Detail($"History folder: {data.GetProperty("history")}"));
                 double disk = data.GetProperty("disk").GetDouble();
                 if (disk > 0)
                 {
@@ -720,20 +850,28 @@ public sealed partial class MainWindow
                     var meter = new ProgressBar { Value = retained };
                     AutomationProperties.SetName(meter, "Storage retained after cleanup");
                     estimates.Children.Add(meter);
-                    estimates.Children.Add(Caption($"{retained:N1}% of stored content and manifests would remain."));
+                    estimates.Children.Add(ArchiveNote($"{retained:N1}% of stored content and manifests would remain."));
                 }
-                estimates.Children.Add(Label(totals));
-                if (expired.Length == 0 && data.GetProperty("reclaim").GetUInt64() == 0) return;
+                if (expired.Length == 0 && data.GetProperty("reclaim").GetUInt64() == 0)
+                {
+                    estimates.Children.Add(RustyUi.Empty("\uE73E", "Nothing to clean up",
+                        "All dates are protected and there is no unused content to reclaim."));
+                    return;
+                }
                 if (expired.Length > 0)
                 {
-                    var list = new ListView { ItemsSource = expired, MaxHeight = 250 };
+                    estimates.Children.Add(Heading("Dates eligible for permanent removal"));
+                    var list = new ListView { ItemsSource = expired, MaxHeight = 250, ItemContainerStyle = StyleFor("ResultItem") };
                     var detail = Detail("Select a date to view its full source path.");
                     AutomationProperties.SetName(list, "All dates to permanently remove");
                     list.SelectionChanged += (_, _) => detail.Text = list.SelectedItem as string ?? "";
                     estimates.Children.Add(list);
                     estimates.Children.Add(detail);
                 }
-                var ack = new CheckBox { Content = "I reviewed the dates and unused data to permanently remove." };
+                else estimates.Children.Add(Detail("Only unreferenced data is eligible. No saved dates will be removed."));
+                const string acknowledgement = "I reviewed the dates and unused data to permanently remove.";
+                var ack = new CheckBox { Content = new TextBlock { Text = acknowledgement, TextWrapping = TextWrapping.Wrap } };
+                AutomationProperties.SetName(ack, acknowledgement);
                 estimates.Children.Add(ack);
                 estimates.Children.Add(ActionButton("Review cleanup…", async () =>
                 {
@@ -750,15 +888,21 @@ public sealed partial class MainWindow
                     finally { await Reload(); }
                 }));
             }, true)
-        }}));
+        }};
+        storage.Children.Add(Card(RustyUi.Pair(policy, settings, 735)));
         storage.Children.Add(estimates);
         keep.ValueChanged += (_, _) => estimates.Children.Clear();
         days.ValueChanged += (_, _) => estimates.Children.Clear();
-        var folderPage = new StackPanel { Spacing = 10, Children = {
-            Card(new StackPanel { Spacing = 8, Children = {
-                Heading("Scheduled snapshots"), Detail("All tracked folders, including while minimized. Pause before adding or removing folders."),
-                Strip(interval, arm), scheduleInfo, scheduleResult
-            }}), folders
+        var minutes = Caption("Every (min)");
+        minutes.Margin = new Thickness(0, 8, 0, 0);
+        var schedule = Card(new StackPanel { Spacing = 8, Children = {
+            Heading("Scheduled snapshots"),
+            RustyUi.Toolbar(minutes, interval, arm), scheduleInfo,
+            ArchiveNote("Runs for all tracked folders, even while minimized. Pause to add or remove folders."),
+            new ScrollViewer { Content = scheduleResult, MaxHeight = 120 }
+        }});
+        var folderPage = new StackPanel { Spacing = 12, Children = {
+            RustyUi.Pair(Card(history), schedule, 785, 1.08), folders
         }};
         filter.KeyDown += async (_, e) =>
         {
@@ -810,11 +954,11 @@ public sealed partial class MainWindow
             AddAccelerator(VirtualKey.Number1 + i, VirtualKeyModifiers.Menu, () => GoTo(index));
         }
         AddPage("Folders", "\uE8B7", ArchivePage(folderPage), () => folders.Children.Count == 0 ? Reload() : Task.CompletedTask,
-            Strip(ActionButton("Refresh", () => Reload()), ActionButton("Add folders", AddFolder, true)));
+            RustyUi.Toolbar(ActionButton("Refresh", () => Reload()), ActionButton("Add folders", AddFolder, true)));
         AddPage("Timeline", "\uE81C", ArchivePage(timeline), commands:
             ActionButton("Find versions", () => { GoTo(3); return Task.CompletedTask; }));
-        AddPage("Compare", "\uE8A9", ArchivePage(compare));
-        AddPage("Find versions", "\uE721", ArchivePage(versions));
+        AddPage("Compare", "\uE8A9", ArchivePage(compare, compareFooter));
+        AddPage("Find versions", "\uE721", ArchivePage(versions, searchFooter));
         AddPage("Storage", "\uEDA2", ArchivePage(storage));
         AddPage("Recovery", "\uE8FB", ArchivePage(recovery), () => ReviewRecovery(0));
     }
